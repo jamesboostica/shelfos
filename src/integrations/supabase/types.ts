@@ -254,11 +254,124 @@ export type Database = {
         }
         Relationships: []
       }
+      store_product_costs: {
+        Row: {
+          cost_price: number
+          sku: string
+          updated_at: string
+        }
+        Insert: {
+          cost_price?: number
+          sku: string
+          updated_at?: string
+        }
+        Update: {
+          cost_price?: number
+          sku?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "store_product_costs_sku_fkey"
+            columns: ["sku"]
+            isOneToOne: true
+            referencedRelation: "store_products"
+            referencedColumns: ["sku"]
+          },
+        ]
+      }
+      store_products: {
+        Row: {
+          category: string
+          is_archived: number
+          min_stock_alert: number
+          name: string
+          selling_price: number
+          sku: string
+          stock_quantity: number
+          subcategory: string | null
+          updated_at: string
+        }
+        Insert: {
+          category: string
+          is_archived?: number
+          min_stock_alert?: number
+          name: string
+          selling_price?: number
+          sku: string
+          stock_quantity?: number
+          subcategory?: string | null
+          updated_at?: string
+        }
+        Update: {
+          category?: string
+          is_archived?: number
+          min_stock_alert?: number
+          name?: string
+          selling_price?: number
+          sku?: string
+          stock_quantity?: number
+          subcategory?: string | null
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      store_stock_events: {
+        Row: {
+          changed_at: string
+          created_at: string
+          delta: number
+          id: string
+          local_id: string
+          reason: string | null
+          sku: string
+          user_id: string
+        }
+        Insert: {
+          changed_at?: string
+          created_at?: string
+          delta: number
+          id?: string
+          local_id: string
+          reason?: string | null
+          sku: string
+          user_id: string
+        }
+        Update: {
+          changed_at?: string
+          created_at?: string
+          delta?: number
+          id?: string
+          local_id?: string
+          reason?: string | null
+          sku?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "store_stock_events_sku_fkey"
+            columns: ["sku"]
+            isOneToOne: false
+            referencedRelation: "store_products"
+            referencedColumns: ["sku"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
+      apply_store_stock_event: {
+        Args: {
+          _changed_at: string
+          _delta: number
+          _local_id: string
+          _reason: string
+          _sku: string
+        }
+        Returns: boolean
+      }
       is_manager: { Args: { _user_id: string }; Returns: boolean }
     }
     Enums: {
