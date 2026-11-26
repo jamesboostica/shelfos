@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-import { BarChart3, CloudOff, Cloud, LogOut, Package, RefreshCw, ScanLine, User, Wallet, Lock } from "lucide-react";
+import { AlertCircle, BarChart3, CloudOff, Cloud, LogOut, Package, RefreshCw, ScanLine, User, Wallet, Lock } from "lucide-react";
 import { ShelfOSLogo } from "@/components/brand/Logo";
 import { PinDialog } from "@/components/PinDialog";
 import { RegisterPreloader } from "@/components/pos/RegisterPreloader";
@@ -19,7 +19,7 @@ const NAV = [
 ] as const;
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { role, setRole, online, syncing, queuedCount, pendingOrders, syncNow, shift, user, profile, authChecked, hasCachedSession, signOut, unlocked, unlock, lock, queue, storagePersisted } =
+  const { role, setRole, online, syncing, queuedCount, syncError, pendingOrders, syncNow, shift, user, profile, authChecked, hasCachedSession, signOut, unlocked, unlock, lock, queue, storagePersisted } =
     useShelfOS();
 
   const [pinOpen, setPinOpen] = useState(false);
@@ -42,8 +42,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
   }, [isPublicRoute, authChecked, user, navigate]);
 
-  const synced = online && queuedCount === 0;
+  const synced = online && queuedCount === 0 && !syncError;
   const queuedValue = pendingOrders.reduce((s, o) => s + o.total_amount, 0);
+  const retryAt = queue.nextRetryAt
+    ? new Date(queue.nextRetryAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : null;
 
   // Public screens render bare — no register chrome around them.
   if (isPublicRoute) return <>{children}</>;
@@ -114,10 +117,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   ) : (
                     <>
                       <span className="pulse-dot h-2 w-2 rounded-full bg-warning text-warning" />
-                      <CloudOff className="h-3.5 w-3.5" />
+                      {online ? <AlertCircle className="h-3.5 w-3.5" /> : <CloudOff className="h-3.5 w-3.5" />}
                       <span className="num lg:hidden">{queuedCount}</span>
                       <span className="num hidden lg:inline">
-                        Offline Mode ({queuedCount} pending sync)
+                        {online ? `Retry needed (${queuedCount} pending)` : `Offline Mode (${queuedCount} pending)`}
                       </span>
                     </>
                   )}
@@ -126,7 +129,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <PopoverContent align="center" className="w-80">
                 <p className="text-sm font-bold text-navy">Pending sync</p>
                 <p className="num mt-0.5 text-xs text-muted-foreground">
-                  {queuedCount} order{queuedCount === 1 ? "" : "s"} · {kes(queuedValue)} queued
+                  {queue.byType.order ?? 0} sale{(queue.byType.order ?? 0) === 1 ? "" : "s"} · {kes(queuedValue)} in queued sales
                 </p>
                 {queue.pending > 0 && (
                   <p className="num mt-1 text-xs text-muted-foreground">
@@ -136,6 +139,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       : ""}
                   </p>
                 )}
+                {Object.keys(queue.byType).length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                    {Object.entries(queue.byType).map(([type, count]) => (
+                      <span key={type} className="num">
+                        {type.replaceAll("_", " ")}: {count}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 <div className="mt-3 max-h-40 space-y-1 overflow-y-auto">
                   {pendingOrders.map((o) => (
                     <div key={o.local_id} className="num flex justify-between text-xs">
@@ -143,7 +155,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       <span className="font-semibold text-navy">{kes(o.total_amount)}</span>
                     </div>
                   ))}
-                  {queuedCount === 0 && (
+                  {queue.pending === 0 && !syncError && (
                     <p className="text-xs text-muted-foreground">
                       Everything on this till is backed up.
                     </p>
@@ -155,17 +167,32 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     : "Sales keep saving on this device without internet and upload automatically when it returns."}
                   {queue.stuck > 0 && (
                     <span className="mt-1 block font-semibold text-warning">
-                      {queue.stuck} change{queue.stuck === 1 ? "" : "s"} retrying — nothing is lost.
+                      {queue.stuck} change{queue.stuck === 1 ? "" : "s"} have retried repeatedly — nothing is lost.
                     </span>
                   )}
                 </p>
+                {queue.retrying > 0 && (
+                  <div className="mt-2 rounded-md border border-warning/30 bg-warning-soft px-2.5 py-2 text-xs text-warning">
+                    <p className="font-semibold">
+                      {queue.retrying} change{queue.retrying === 1 ? " is" : "s are"} waiting to retry.
+                    </p>
+                    <p className="mt-0.5">
+                      {retryAt ? `Automatic retry at ${retryAt}.` : "A retry can run now."} Use Sync now to retry immediately.
+                    </p>
+                  </div>
+                )}
+                {(queue.lastError || syncError) && (
+                  <p className="mt-2 break-words text-xs text-destructive">
+                    Latest sync issue: {queue.lastError || syncError}
+                  </p>
+                )}
                 <Button
                   className="touch-target mt-3 w-full"
-                  disabled={!online || queuedCount === 0 || syncing}
+                  disabled={!online || (queue.pending === 0 && !syncError) || syncing}
                   onClick={syncNow}
                 >
                   <RefreshCw className={cn("mr-2 h-4 w-4", syncing && "animate-spin")} />
-                  Sync now
+                  {syncing ? "Syncing…" : "Sync now"}
                 </Button>
               </PopoverContent>
             </Popover>

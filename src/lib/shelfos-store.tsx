@@ -10,16 +10,15 @@ import {
 } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import type { User } from "@supabase/supabase-js";
-import { ensureSeeded, getDb, type Order, type Shift } from "./db";
+import { ensureSeeded, getDb, type Order, type Shift, type SyncQueueRow } from "./db";
 import { flushPendingErrorReports } from "./error-reports";
 import {
   drainSyncQueue,
   pullRemoteProducts,
-  queueHealth,
   requestDurableStorage,
   storageHealth,
-  type QueueHealth,
 } from "./sync-service";
+import { summarizeQueue, type QueueHealth } from "./sync-queue-health";
 import { supabase } from "@/integrations/supabase/client";
 
 export type Role = "cashier" | "manager";
@@ -42,6 +41,7 @@ interface Ctx {
   online: boolean;
   syncing: boolean;
   queuedCount: number;
+  syncError: string | null;
   pendingOrders: Order[];
   syncNow: () => void;
   shift: Shift | undefined;
@@ -92,6 +92,7 @@ export function ShelfOSProvider({ children }: { children: ReactNode }) {
   const [role, setRoleState] = useState<Role>("cashier");
   const [online, setOnline] = useState(true);
   const [syncing, setSyncing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<AuthProfile | null>(null);
@@ -100,14 +101,6 @@ export function ShelfOSProvider({ children }: { children: ReactNode }) {
   // Always starts locked: a fresh load or refresh must pass the PIN screen.
   const [unlocked, setUnlocked] = useState(false);
 
-  const [queue, setQueue] = useState<QueueHealth>({
-    pending: 0,
-    oldestAt: null,
-    oldestDays: 0,
-    stuck: 0,
-    lastError: null,
-    byType: {},
-  });
   const [storagePersisted, setStoragePersisted] = useState(false);
   const busy = useRef(false);
 
@@ -116,15 +109,30 @@ export function ShelfOSProvider({ children }: { children: ReactNode }) {
     [],
     [] as Order[],
   );
-  const queuedCount = pendingOrders?.length ?? 0;
+  const pendingQueueRows = useLiveQuery(
+    () => getDb().sync_queue.where("status").equals("pending").toArray(),
+    [],
+    [] as SyncQueueRow[],
+  );
+  const [queueClock, setQueueClock] = useState(() => Date.now());
+  const queue = useMemo(
+    () => summarizeQueue(pendingQueueRows ?? [], queueClock),
+    [pendingQueueRows, queueClock],
+  );
+  const queuedCount = queue.pending;
 
-  const runSync = useCallback(async () => {
+  const runSync = useCallback(async (force = false) => {
     if (busy.current || !navigator.onLine) return;
     busy.current = true;
     setSyncing(true);
+    setSyncError(null);
     try {
-      await drainSyncQueue();
+      // Pull first so queued sales and adjustments always apply to a known catalogue.
       await pullRemoteProducts();
+      await drainSyncQueue({ force });
+      await pullRemoteProducts();
+    } catch (error) {
+      setSyncError(error instanceof Error ? error.message.slice(0, 200) : "Cloud sync is unavailable");
     } finally {
       busy.current = false;
       setSyncing(false);
@@ -198,6 +206,11 @@ export function ShelfOSProvider({ children }: { children: ReactNode }) {
     return () => subscription.unsubscribe();
   }, [loadProfile]);
 
+  // Reconcile the device queue as soon as a signed-in session becomes available.
+  useEffect(() => {
+    if (online && user) void runSync();
+  }, [online, user?.id, runSync]);
+
   const signOut = useCallback(async () => {
     await supabase.auth.signOut();
     setUser(null);
@@ -253,30 +266,34 @@ export function ShelfOSProvider({ children }: { children: ReactNode }) {
     };
   }, [runSync]);
 
-  // Heartbeat: retry every 30s while there is queued work.
+  // Heartbeat: retry all queue types, including inventory and shift changes.
   useEffect(() => {
-    if (!online || queuedCount === 0) return;
+    if (!online || (queue.pending === 0 && !syncError)) return;
     const t = setInterval(() => void runSync(), 30000);
     return () => clearInterval(t);
-  }, [online, queuedCount, runSync]);
+  }, [online, queue.pending, syncError, runSync]);
 
-  // Offline health: how much work is held here, how old it is, and whether the
-  // browser has promised to keep it. Refreshed every 20s and after each sync.
+  // Keep retry countdowns fresh while Dexie live queries update queue contents immediately.
+  useEffect(() => {
+    const timer = setInterval(() => setQueueClock(Date.now()), 15000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // The browser's durable-storage decision is independent of queue changes.
   useEffect(() => {
     let alive = true;
-    const refresh = async () => {
-      const [q, s] = await Promise.all([queueHealth(), storageHealth()]);
+    const refreshStorage = async () => {
+      const s = await storageHealth();
       if (!alive) return;
-      setQueue(q);
       setStoragePersisted(s.persisted);
     };
-    void refresh().catch(() => {});
-    const t = setInterval(() => void refresh().catch(() => {}), 20000);
+    void refreshStorage().catch(() => {});
+    const t = setInterval(() => void refreshStorage().catch(() => {}), 60000);
     return () => {
       alive = false;
       clearInterval(t);
     };
-  }, [queuedCount, syncing]);
+  }, []);
 
   const shift = useLiveQuery(
     () => getDb().shifts.where("status").equals("open").first(),
@@ -294,8 +311,9 @@ export function ShelfOSProvider({ children }: { children: ReactNode }) {
       online,
       syncing,
       queuedCount,
+      syncError,
       pendingOrders: pendingOrders ?? [],
-      syncNow: () => void runSync(),
+      syncNow: () => void runSync(true),
       shift,
       ready,
       user,
@@ -315,6 +333,7 @@ export function ShelfOSProvider({ children }: { children: ReactNode }) {
       online,
       syncing,
       queuedCount,
+      syncError,
       pendingOrders,
       runSync,
       shift,
