@@ -90,7 +90,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Popover>
               <PopoverTrigger asChild>
                 <button
-                  aria-label="Sync status"
+                  aria-label={
+                    syncing
+                      ? `Syncing ${queuedCount} pending changes`
+                      : synced
+                        ? "Cloud synced"
+                        : online
+                          ? `${queue.retrying} changes waiting to retry`
+                          : `${queuedCount} changes saved offline`
+                  }
                   className={cn(
                     "flex h-10 touch-target items-center justify-center gap-2 rounded-full border px-3 text-xs font-semibold lg:h-9",
                     syncing
@@ -129,7 +137,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <PopoverContent align="center" className="w-80">
                 <p className="text-sm font-bold text-navy">Pending sync</p>
                 <p className="num mt-0.5 text-xs text-muted-foreground">
-                  {queue.byType.order ?? 0} sale{(queue.byType.order ?? 0) === 1 ? "" : "s"} · {kes(queuedValue)} in queued sales
+                  {queue.byType["order"] ?? 0} sale{(queue.byType["order"] ?? 0) === 1 ? "" : "s"} · {kes(queuedValue)} in queued sales
                 </p>
                 {queue.pending > 0 && (
                   <p className="num mt-1 text-xs text-muted-foreground">

@@ -108,21 +108,27 @@ function InventoryPage() {
     };
     const db = getDb();
     if (draft.id) {
-      await db.products.update(draft.id, record);
-      await db.sync_queue.add({
-        entity_type: "product_update",
-        payload: { id: draft.id, ...record },
-        status: "pending",
-        timestamp: Date.now(),
+      const timestamp = Date.now();
+      await db.transaction("rw", db.products, db.sync_queue, async () => {
+        await db.products.update(draft.id as number, record);
+        await db.sync_queue.add({
+          entity_type: "product_update",
+          payload: { id: draft.id, ...record },
+          status: "pending",
+          timestamp,
+        });
       });
       toast.success("Item updated");
     } else {
-      const id = await db.products.add(record as Product);
-      await db.sync_queue.add({
-        entity_type: "product_create",
-        payload: { id, ...record },
-        status: "pending",
-        timestamp: Date.now(),
+      const timestamp = Date.now();
+      await db.transaction("rw", db.products, db.sync_queue, async () => {
+        const id = await db.products.add(record as Product);
+        await db.sync_queue.add({
+          entity_type: "product_create",
+          payload: { id, ...record },
+          status: "pending",
+          timestamp,
+        });
       });
       toast.success("Item added");
     }
@@ -138,17 +144,20 @@ function InventoryPage() {
     }
     const next = Math.max(0, adjust.product.stock_quantity + delta);
     const db = getDb();
-    await db.products.update(adjust.product.id, { stock_quantity: next });
-    await db.sync_queue.add({
-      entity_type: "stock_adjustment",
-      payload: {
-        product_id: adjust.product.id,
-        delta,
-        reason: adjust.reason || "Manual adjustment",
-        new_quantity: next,
-      },
-      status: "pending",
-      timestamp: Date.now(),
+    const timestamp = Date.now();
+    await db.transaction("rw", db.products, db.sync_queue, async () => {
+      await db.products.update(adjust.product.id as number, { stock_quantity: next });
+      await db.sync_queue.add({
+        entity_type: "stock_adjustment",
+        payload: {
+          product_id: adjust.product.id,
+          delta,
+          reason: adjust.reason || "Manual adjustment",
+          new_quantity: next,
+        },
+        status: "pending",
+        timestamp,
+      });
     });
     toast.success(`${adjust.product.name} set to ${next} units`);
     setAdjust(null);

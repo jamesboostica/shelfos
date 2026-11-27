@@ -62,18 +62,22 @@ function ShiftsPage() {
 
   const closeShift = async () => {
     if (!shift?.id) return;
-    await getDb().shifts.update(shift.id, {
-      closed_at: Date.now(),
-      closing_cash_counted: Number(counted) || 0,
-      expected_cash: expected,
-      difference: variance,
-      status: "closed",
-    });
-    await getDb().sync_queue.add({
-      entity_type: "shift_close",
-      payload: { shift_id: shift.id, expected, counted: Number(counted) || 0, variance },
-      status: "pending",
-      timestamp: Date.now(),
+    const db = getDb();
+    const closedAt = Date.now();
+    await db.transaction("rw", db.shifts, db.sync_queue, async () => {
+      await db.shifts.update(shift.id, {
+        closed_at: closedAt,
+        closing_cash_counted: Number(counted) || 0,
+        expected_cash: expected,
+        difference: variance,
+        status: "closed",
+      });
+      await db.sync_queue.add({
+        entity_type: "shift_close",
+        payload: { shift_id: shift.id, expected, counted: Number(counted) || 0, variance },
+        status: "pending",
+        timestamp: closedAt,
+      });
     });
     toast.success("Shift closed");
     setCounted("");
